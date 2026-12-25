@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Бас под сабвуфер</title>
+<link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" href="icon-192.png"><link rel="manifest" href="manifest.json"><meta name="apple-mobile-web-app-title" content="Бас">
+<meta name="claude:search" content="Простая обработка треков под сабвуфер и автозвук. Можно загрузить песню, выбрать частоты баса и силу подъёма, сравнить с оригиналом и скачать MP3. Бас-буст без знания DAW.">
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@600&family=Onest:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef0f4;--card:#fff;--ink:#14162b;--mut:#62667f;--line:#d9dce6;--acc:#4b35e8;--on:#fff;color-scheme:light;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f1020;--card:#191b30;--ink:#eef0ff;--mut:#9da1c0;--line:#30334f;--acc:#9d8dff;--on:#0f1020;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f1020;--card:#191b30;--ink:#eef0ff;--mut:#9da1c0;--line:#30334f;--acc:#9d8dff;--on:#0f1020;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Onest,system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding:24px 16px 48px}
+h1{font:600 28px/1.2 Unbounded,system-ui,sans-serif;margin:0 0 8px}
+h2{font-size:17px;margin:28px 0 10px}p{margin:6px 0;color:var(--mut);font-size:14px}
+.card{background:var(--card);border-radius:16px;padding:16px}
+#drop{display:block;text-align:center;border:2px dashed var(--acc);cursor:pointer;padding:28px 16px;font-weight:600;overflow-wrap:anywhere}
+button{font:600 15px Onest,system-ui,sans-serif;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:11px 12px;cursor:pointer}
+button[aria-pressed=true],.main{background:var(--acc);color:var(--on);border-color:var(--acc)}
+button:disabled{opacity:.4}:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
+input[type=range]{width:100%;accent-color:var(--acc)}
+input[type=number]{width:72px;font:inherit;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+label.l{display:flex;justify-content:space-between;font-weight:600;margin-top:14px}
+canvas{width:100%;height:170px;display:block}
+.main{width:100%;padding:16px;font-size:17px;margin-top:12px}
+[hidden]{display:none!important}
+</style></head><body><main>
+<h1>Бас под сабвуфер</h1>
+<p>Загрузите трек, выберите силу баса, послушайте и скачайте.</p>
+<h2>1. Выберите трек</h2>
+<label class="card" id="drop"><span id="name">Нажмите или перетащите сюда песню</span><input id="file" type="file" accept="audio/*,.mp3,.wav,.flac,.m4a,.ogg" hidden></label>
+
+<h2>2. Настройте бас</h2>
+<div class="row" id="presets"></div>
+<div class="card" style="margin-top:8px">
+<div>Свои частоты: от <input id="lo" type="number" min="25" max="80" value="41"> до <input id="hi" type="number" min="30" max="90" value="46"> Гц</div>
+<label class="l" for="gain">Сила баса <span id="gv"></span></label>
+<input id="gain" type="range" min="0" max="15" value="8">
+<p>Начните с 6–9 дБ. Больше 12 может хрипеть.</p>
+<label class="l" for="sub">Дорисовать низ <span id="sv"></span></label>
+<input id="sub" type="range" min="0" max="100" step="5" value="30">
+<p>Если в песне мало глубокого баса, это создаст его из баса повыше.</p>
+<label class="l"><span>Защита динамика</span><input id="safe" type="checkbox" checked></label>
+<p id="safetext"></p>
+<label class="l"><span>Сделать громче</span><input id="loud" type="checkbox"></label>
+</div>
+
+<h2>3. Послушайте и скачайте</h2>
+<div class="card">
+<canvas id="cv" aria-label="График баса до и после"></canvas>
+<p>Серая линия — было, цветная — стало. Полоса — ваши частоты.</p>
+<div class="row"><button id="play" disabled>▶ Слушать</button><button id="a" aria-pressed="false">Оригинал</button><button id="b" aria-pressed="true">С басом</button></div>
+<input id="seek" type="range" min="0" max="1000" value="0" aria-label="Позиция в треке">
+<button class="main" id="save" disabled>Скачать MP3</button>
+<p id="status" role="status">Сначала выберите трек.</p>
+</div>
+<p>Наушники и телефон почти не играют 40 Гц, поэтому результат проверяйте в машине. Начинайте с небольшой громкости.</p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+let ac,orig,done,before,after,src,playing=false,useNew=true,pos=0,t0=0,ver=0,timer,ready=false;
+
+const P=[['Мой саб 41–46',41,46,8,30],['Глубокий 32–40',32,40,8,40],['Удар 50–63',50,63,7,0]];
+P.forEach(p=>{const b=document.createElement('button');b.textContent=p[0];b.onclick=()=>{[$('lo').value,$('hi').value,$('gain').value,$('sub').value]=p.slice(1);changed()};$('presets').append(b)});
+
+function cfg(){let lo=Math.min(80,Math.max(25,+$('lo').value||41)),hi=Math.min(90,Math.max(lo+2,+$('hi').value||46));return{lo,hi,g:+$('gain').value,sub:$('sub').value/100,safe:$('safe').checked,loud:$('loud').checked,cut:Math.max(20,lo-12)}}
+function labels(){const c=cfg();$('gv').textContent='+'+c.g+' дБ';$('sv').textContent=Math.round(c.sub*100)+'%';$('safetext').textContent='Убирает всё ниже '+c.cut+' Гц, чтобы динамик не болтался впустую.';
+[...$('presets').children].forEach((b,i)=>b.setAttribute('aria-pressed',P[i][1]==c.lo&&P[i][2]==c.hi))}
+
+function filt(x,type,f,q,db){const w=2*Math.PI*f/orig.sampleRate,cs=Math.cos(w),al=Math.sin(w)/(2*q),A=10**((db||0)/40);let b0,b1,b2,a0=1+al,a1=-2*cs,a2=1-al;
+if(type=='lp'){b0=b2=(1-cs)/2;b1=1-cs}else if(type=='hp'){b0=b2=(1+cs)/2;b1=-1-cs}else{b0=1+al*A;b1=a1;b2=1-al*A;a0=1+al/A;a2=1-al/A}
+const y=new Float32Array(x.length);let x1=0,x2=0,y1=0,y2=0;
+for(let i=0;i<x.length;i++){const v=x[i],o=(b0*v+b1*x1+b2*x2-a1*y1-a2*y2)/a0;x2=x1;x1=v;y2=y1;y1=o;y[i]=o}return y}
+
+function process(){const c=cfg(),n=orig.length,ch=Math.min(2,orig.numberOfChannels),data=[...Array(ch)].map((_,i)=>orig.getChannelData(i));
+let sub=null;
+if(c.sub){let m=new Float32Array(n);for(const d of data)for(let i=0;i<n;i++)m[i]+=d[i]/ch;
+m=filt(filt(m,'hp',2*c.lo-6,.7),'hp',2*c.lo-6,.7);m=filt(filt(m,'lp',2*c.hi+8,.7),'lp',2*c.hi+8,.7);
+let s=1,prev=0;for(let i=0;i<n;i++){const v=m[i];if(prev<=0&&v>0)s=-s;prev=v;m[i]=v*s}
+sub=filt(filt(filt(m,'lp',c.hi+6,.7),'lp',c.hi+6,.7),'hp',c.lo-5,.7)}
+const f=Math.sqrt(c.lo*c.hi),q=Math.min(3,Math.max(.8,f/(c.hi-c.lo)));
+const out=data.map(d=>{let y=filt(d,'pk',f,q,c.g);if(sub)for(let i=0;i<n;i++)y[i]+=sub[i]*c.sub*1.5;if(c.safe)y=filt(filt(y,'hp',c.cut,.54),'hp',c.cut,1.31);return y});
+let peak=1e-6;for(const d of out)for(let i=0;i<n;i++)peak=Math.max(peak,Math.abs(d[i]));
+const k=(c.loud?1.5:1)*.97/peak;
+for(const d of out)for(let i=0;i<n;i++){let v=d[i]*k,a=Math.abs(v);if(c.loud&&a>.8)v=Math.sign(v)*(.8+.17*Math.tanh((a-.8)/.17));d[i]=v}
+const buf=ac.createBuffer(ch,n,orig.sampleRate);out.forEach((d,i)=>buf.copyToChannel(d,i));return buf}
+
+function spectrum(buf){const d=buf.getChannelData(0),N=8192,W=30,res=[];
+for(let k=0;k<48;k++){const f=20*10**(k/47),co=2*Math.cos(2*Math.PI*f/buf.sampleRate);let sum=0;
+for(let w=0;w<W;w++){const s=Math.floor((d.length-N)*w/W);let a=0,b=0;for(let i=0;i<N;i++){const t=(d[s+i]||0)+co*a-b;b=a;a=t}sum+=a*a+b*b-co*a*b}
+res.push(10*Math.log10(sum/W+1e-9))}return res}
+
+function draw(){const cv=$('cv'),W=cv.width=cv.clientWidth*2,H=cv.height=340,g=cv.getContext('2d'),s=getComputedStyle(document.documentElement),col=n=>s.getPropertyValue(n),c=cfg(),X=f=>Math.log10(f/20)*W;
+g.fillStyle=col('--acc');g.globalAlpha=.18;g.fillRect(X(c.lo),0,X(c.hi)-X(c.lo),H-34);g.globalAlpha=1;
+g.fillStyle=col('--mut');g.font='22px sans-serif';[30,50,80,120].forEach(f=>g.fillText(f+' Гц',X(f)-24,H-8));
+if(!before)return;const max=Math.max(...before,...(after||[]))+3;
+[[before,'--mut'],[after,'--acc']].forEach(([a,n])=>{if(!a)return;g.beginPath();g.strokeStyle=col(n);g.lineWidth=5;a.forEach((v,i)=>g.lineTo(i/47*W,Math.min(H-36,(max-v)/45*(H-36))));g.stroke()})}
+
+const now=()=>playing?Math.min(orig.duration,pos+ac.currentTime-t0):pos;
+function stop(){if(!playing)return;pos=now();playing=false;src.onended=null;src.stop();$('play').textContent='▶ Слушать'}
+function start(){ac.resume();src=ac.createBufferSource();src.buffer=useNew&&done?done:orig;src.connect(ac.destination);if(pos>=orig.duration-.1)pos=0;src.start(0,pos);t0=ac.currentTime;playing=true;$('play').textContent='❚❚ Пауза';src.onended=()=>{playing=false;pos=0;$('play').textContent='▶ Слушать'}}
+function restart(){if(playing){stop();start()}}
+
+function changed(){labels();draw();if(!orig)return;ready=false;$('save').disabled=true;$('status').textContent='Обрабатываю…';clearTimeout(timer);const v=++ver;
+timer=setTimeout(()=>{try{done=process();after=spectrum(done);ready=true;draw();restart();$('save').disabled=false;$('status').textContent='Готово. Сравните «Оригинал» и «С басом».'}catch(e){$('status').textContent='Не хватило памяти. Попробуйте трек покороче.'}},250)}
+
+async function load(file){if(!file)return;stop();pos=0;const v=++ver;clearTimeout(timer);$('save').disabled=$('play').disabled=true;$('status').textContent='Открываю трек…';
+try{ac=ac||new(window.AudioContext||window.webkitAudioContext)({sampleRate:44100});const b=await ac.decodeAudioData(await file.arrayBuffer());if(v!=ver)return;
+orig=b;done=after=null;before=spectrum(b);$('name').textContent=file.name;$('name').dataset.n=file.name.replace(/\.[^.]+$/,'');$('play').disabled=false;changed()}
+catch(e){$('status').textContent='Не получилось открыть файл. Попробуйте MP3 или WAV.';$('play').disabled=!orig}}
+
+$('file').onchange=e=>load(e.target.files[0]);
+$('drop').ondragover=e=>e.preventDefault();$('drop').ondrop=e=>{e.preventDefault();load(e.dataTransfer.files[0])};
+['lo','hi','gain','sub','safe','loud'].forEach(i=>$(i).onchange=changed);$('gain').oninput=$('sub').oninput=labels;
+$('play').onclick=()=>playing?stop():start();
+['a','b'].forEach(i=>$(i).onclick=()=>{useNew=i=='b';$('a').setAttribute('aria-pressed',!useNew);$('b').setAttribute('aria-pressed',useNew);restart()});
+$('seek').onchange=e=>{if(!orig)return;const was=playing;stop();pos=e.target.value/1000*orig.duration;if(was)start()};
+setInterval(()=>{if(playing&&document.activeElement!==$('seek'))$('seek').value=now()/orig.duration*1000},300);
+
+$('save').onclick=async()=>{if(!ready)return;const v=ver,buf=done,c=cfg(),say=t=>$('status').textContent=t;$('save').disabled=true;
+try{const ch=buf.numberOfChannels,enc=new lamejs.Mp3Encoder(ch,buf.sampleRate,320),parts=[],N=1152*100;
+const pcm=[...Array(ch)].map((_,i)=>Int16Array.from(buf.getChannelData(i),x=>Math.max(-1,Math.min(1,x))*32767));
+for(let i=0;i<buf.length;i+=N){const a=enc.encodeBuffer(pcm[0].subarray(i,i+N),ch>1?pcm[1].subarray(i,i+N):undefined);parts.push(a);say('Готовлю MP3: '+Math.round(i/buf.length*100)+'%');await new Promise(r=>setTimeout(r))}
+parts.push(enc.flush());const blob=new Blob(parts,{type:'audio/mpeg'}),filename=$('name').dataset.n+' (бас '+c.lo+'-'+c.hi+').mp3';
+{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=filename;a.click();say('Файл скачивается.')}}
+catch(e){say('Не удалось сохранить. Попробуйте ещё раз.')}
+if(v==ver)$('save').disabled=false};
+labels();draw();
+</script></body></html>
